@@ -14,6 +14,9 @@ const skills = rawSkills as Skill[];
 const skillMap = rawSkillMap as Record<string, Skill>;
 const navItems = ["Dashboard", "Learn", "Practice", "Review", "Error Log", "Mock Exams", "Analytics"] as const;
 type View = (typeof navItems)[number];
+const mobilePrimary: View[] = ["Dashboard", "Learn", "Practice", "Review"];
+const mobileMore: View[] = ["Error Log", "Mock Exams", "Analytics"];
+const navGlyphs: Record<View, string> = { Dashboard: "⌂", Learn: "◫", Practice: "▶", Review: "↻", "Error Log": "!", "Mock Exams": "◷", Analytics: "↗" };
 type Answer = string | Record<string, string>;
 const confidenceOptions: Confidence[] = ["Guessing", "Unsure", "Fairly sure", "Certain"];
 const errorCategories: ErrorCategory[] = ["Concept gap", "Misread question", "Calculation error", "Logic error", "Fell for a trap", "Poor time management", "Careless mistake", "Guessed"];
@@ -279,6 +282,7 @@ export default function Home() {
   const [initialSkill, setInitialSkill] = useState<string | null>(null);
   useEffect(() => { setState(loadState()); setHydrated(true); if ("serviceWorker" in navigator) navigator.serviceWorker.register(new URL("./sw.js", window.location.href).pathname).catch(() => undefined); }, []);
   useEffect(() => { if (hydrated) saveState(state); }, [state, hydrated]);
+  useEffect(() => { if (hydrated) window.scrollTo({ top: 0, behavior: "auto" }); }, [view]);
   const updateState = (fn: (state: AppState) => AppState) => setState((previous) => fn(previous));
   const startSkill = (skillId: string) => { setInitialSkill(skillId); setView("Practice"); };
   const renderView = () => {
@@ -291,8 +295,12 @@ export default function Home() {
     return <Analytics state={state} />;
   };
   return <main className="app-shell">
-    <aside className="sidebar"><Brand /><nav aria-label="Primary navigation">{navItems.map((item) => <button key={item} className={view === item ? "active" : ""} onClick={() => setView(item)}><span aria-hidden="true">{item === "Dashboard" ? "⌂" : item === "Learn" ? "◫" : item === "Practice" ? "▶" : item === "Review" ? "↻" : item === "Error Log" ? "!" : item === "Mock Exams" ? "◷" : "↗"}</span>{item}</button>)}</nav><div className="sidebar-bottom"><DataTools state={state} updateState={updateState} /><p>Independent practice app.<br />Not affiliated with GMAC.</p></div></aside>
+    <aside className="sidebar"><Brand /><nav aria-label="Primary navigation">{navItems.map((item) => <button key={item} className={view === item ? "active" : ""} onClick={() => setView(item)}><span aria-hidden="true">{navGlyphs[item]}</span>{item}</button>)}</nav><div className="sidebar-bottom"><DataTools state={state} updateState={updateState} /><p>Independent practice app.<br />Not affiliated with GMAC.</p></div></aside>
     <header className="mobile-header"><Brand /><label><span className="sr-only">Current area</span><select value={view} onChange={(event) => setView(event.target.value as View)}>{navItems.map((item) => <option key={item}>{item}</option>)}</select></label></header>
     <section className="main-canvas">{hydrated ? renderView() : <div className="loading-state"><span /><p>Preparing your study plan…</p></div>}<footer className="site-footer"><p>Clarity GMAT uses original practice content. Readiness and practice results are unofficial.</p><DataTools state={state} updateState={updateState} /></footer></section>
+    <nav className="mobile-nav" aria-label="Quick navigation">
+      {mobilePrimary.map((item) => <button key={item} className={view === item ? "active" : ""} onClick={() => setView(item)}><span aria-hidden="true">{navGlyphs[item]}</span>{item === "Dashboard" ? "Today" : item}</button>)}
+      <label className={mobileMore.includes(view) ? "active" : ""}><span aria-hidden="true">•••</span><b>More</b><select aria-label="More study areas" value={mobileMore.includes(view) ? view : ""} onChange={(event) => setView(event.target.value as View)}><option value="" disabled>More</option>{mobileMore.map((item) => <option key={item}>{item}</option>)}</select></label>
+    </nav>
   </main>;
 }
