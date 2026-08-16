@@ -1,0 +1,9 @@
+{
+  "name": "Clarity GMAT",
+  "short_name": "Clarity",
+  "description": "Local-first deliberate practice for the current GMAT exam.",
+  "start_url": ".",
+  "display": "standalone",
+  "background_color": "#f6f2ea",
+  "theme_color": "#171a32"
+}

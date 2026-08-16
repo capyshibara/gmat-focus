@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "createdAt": "2026-01-01T00:00:00.000Z",
+  "profile": {
+    "targetDate": "2026-12-20",
+    "targetScore": "705",
+    "weeklyHours": 10,
+    "baseline": "Imported backup",
+    "weakest": "Verbal",
+    "sectionOrder": ["Verbal", "DI", "Quant"]
+  },
+  "attempts": [],
+  "errors": [],
+  "reviews": {},
+  "bookmarks": [],
+  "sessions": [],
+  "settings": { "explanationTiming": "immediate", "reducedMotion": false },
+  "futureField": { "preserve": true }
+}
