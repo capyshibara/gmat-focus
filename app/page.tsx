@@ -30,6 +30,90 @@ const answerComplete = (question: Question, answer: Answer | null) => {
   return Object.keys(question.correct).every((key) => Boolean(answer[key]));
 };
 
+const supportCopyText = (support?: Support) => {
+  if (!support) return "";
+  if (support.kind === "passage") return `${support.title}\n${support.text}`;
+  if (support.kind === "sources") return [support.title, ...support.sources.map((source) => `${source.label}\n${source.content}`)].join("\n\n");
+  if (support.kind === "table") return [support.title, support.columns.join(" | "), ...support.rows.map((row) => row.join(" | "))].join("\n");
+  return [
+    `${support.title} (${support.unit})`,
+    ["Period", ...support.series.map((series) => series.name)].join(" | "),
+    ...support.labels.map((label, index) => [label, ...support.series.map((series) => series.values[index])].join(" | ")),
+  ].join("\n");
+};
+
+const questionCopyText = (question: Question) => {
+  const responseGuide = question.choices?.map((choice) => `${choice.id}. ${choice.text}`)
+    || question.statements?.map((statement) => `${statement.id}. ${statement.text} — ${question.responseOptions?.join(" / ")}`)
+    || question.blanks?.map((blank) => `${blank.sentence}\n${blank.choices.map((choice) => `${choice.id}. ${choice.text}`).join("\n")}`)
+    || question.rows?.map((row) => `${row.id}. ${row.text}`)
+    || [];
+  const taskGuide = question.tasks?.length ? [`Tasks: ${question.tasks.map((task) => task.label).join(" | ")}`] : [];
+  return [
+    `${question.type} · ${question.topic} · ${question.difficulty}`,
+    supportCopyText(question.support),
+    `Question\n${question.prompt}`,
+    [...taskGuide, ...responseGuide].join("\n"),
+  ].filter(Boolean).join("\n\n");
+};
+
+const answerValueText = (question: Question, answer: Answer) => {
+  if (typeof answer === "string") {
+    const choice = question.choices?.find((item) => item.id === answer);
+    return choice ? `${choice.id}. ${choice.text}` : answer;
+  }
+  return Object.entries(answer).map(([key, value]) => {
+    const label = question.statements?.find((item) => item.id === key)?.text
+      || question.blanks?.find((item) => item.id === key)?.sentence
+      || question.tasks?.find((item) => item.id === key)?.label
+      || key;
+    const resolved = question.blanks?.find((item) => item.id === key)?.choices.find((item) => item.id === value)?.text
+      || question.rows?.find((item) => item.id === value)?.text
+      || value;
+    return `${label}: ${resolved}`;
+  }).join("\n");
+};
+
+const answerCopyText = (question: Question, answer?: Answer | null) => [
+  answer ? `Your answer\n${answerValueText(question, answer)}` : "",
+  `Correct answer\n${answerValueText(question, question.correct)}`,
+  `Explanation\n${question.explanation}`,
+  `Recommended approach\n${question.approach}`,
+  `Common trap\n${question.trap}`,
+  `Why the distractors fail\n${Object.entries(question.distractorExplanations).map(([key, value]) => `${key}: ${value}`).join("\n")}`,
+].filter(Boolean).join("\n\n");
+
+const fallbackCopy = (text: string) => {
+  const field = document.createElement("textarea");
+  field.value = text;
+  field.setAttribute("readonly", "");
+  field.style.position = "fixed";
+  field.style.opacity = "0";
+  document.body.appendChild(field);
+  field.select();
+  const copied = document.execCommand("copy");
+  field.remove();
+  return copied;
+};
+
+function CopyButton({ label, text }: { label: string; text: string }) {
+  const [copied, setCopied] = useState(false);
+  const copy = async () => {
+    try {
+      if (window.isSecureContext && window.navigator.clipboard?.writeText) await window.navigator.clipboard.writeText(text);
+      else if (!fallbackCopy(text)) throw new Error("Copy failed");
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1800);
+    } catch {
+      if (fallbackCopy(text)) {
+        setCopied(true);
+        window.setTimeout(() => setCopied(false), 1800);
+      }
+    }
+  };
+  return <button type="button" className={`copy-button ${copied ? "copied" : ""}`} onClick={copy} aria-label={copied ? `${label} copied` : label}><span aria-hidden="true">{copied ? "✓" : "⧉"}</span>{copied ? "Copied" : label}</button>;
+}
+
 function Brand() {
   return <div className="brand"><span className="brand-mark" aria-hidden="true">C</span><span><b>Clarity</b><small>GMAT lab</small></span></div>;
 }
@@ -66,9 +150,9 @@ function QuestionInput({ question, answer, setAnswer, disabled = false }: { ques
   return <div className="two-part table-wrap"><table><thead><tr><th>Option</th>{question.tasks?.map((task) => <th key={task.id}>{task.label}</th>)}</tr></thead><tbody>{question.rows?.map((row) => <tr key={row.id}><th>{row.text}</th>{question.tasks?.map((task) => <td key={task.id}><input aria-label={`${task.label}: ${row.text}`} disabled={disabled} type="radio" name={`${question.id}-${task.id}`} checked={typeof answer === "object" && answer?.[task.id] === row.id} onChange={() => setAnswer({ ...(typeof answer === "object" ? answer : {}), [task.id]: row.id })} /></td>)}</tr>)}</tbody></table></div>;
 }
 
-function Explanation({ question, correct }: { question: Question; correct: boolean }) {
+function Explanation({ question, correct, answer }: { question: Question; correct: boolean; answer: Answer }) {
   return <section className={`explanation ${correct ? "correct" : "incorrect"}`} aria-live="polite">
-    <div className="result-heading"><span>{correct ? "✓" : "×"}</span><div><p>{correct ? "Correct" : "Not yet"}</p><small>{correct ? "The process held up." : "Use the miss to improve the process."}</small></div></div>
+    <div className="explanation-heading"><div className="result-heading"><span>{correct ? "✓" : "×"}</span><div><p>{correct ? "Correct" : "Not yet"}</p><small>{correct ? "The process held up." : "Use the miss to improve the process."}</small></div></div><CopyButton label="Copy answer" text={answerCopyText(question, answer)} /></div>
     <p>{question.explanation}</p>
     <div className="explain-grid"><div><span className="micro-label">Recommended approach</span><p>{question.approach}</p></div><div><span className="micro-label">Common trap</span><p>{question.trap}</p></div></div>
     <details><summary>Why the distractors fail</summary><ul>{Object.entries(question.distractorExplanations).map(([key, value]) => <li key={key}><b>{key}</b> — {value}</li>)}</ul></details>
@@ -93,10 +177,10 @@ function QuestionCard({ question, state, updateState, mode, onFinished, delayed 
   return <article className="question-card">
     <header className="question-meta"><div><SectionPill section={question.section} /><span>{question.type}</span><span>•</span><span>{question.difficulty}</span></div><div><span className={elapsed > question.targetSeconds ? "over-time" : ""}>{formatTime(elapsed)} / {formatTime(question.targetSeconds)}</span><button className={`icon-button ${bookmarked ? "active" : ""}`} aria-pressed={bookmarked} onClick={() => updateState((previous) => ({ ...previous, bookmarks: bookmarked ? previous.bookmarks.filter((id) => id !== question.id) : [...previous.bookmarks, question.id] }))}>◇ {bookmarked ? "Saved" : "Bookmark"}</button></div></header>
     <SupportView support={question.support} />
-    <h2 className="question-prompt">{question.prompt}</h2>
+    <div className="question-prompt-heading"><h2 className="question-prompt">{question.prompt}</h2><CopyButton label="Copy question" text={questionCopyText(question)} /></div>
     <QuestionInput question={question} answer={answer} setAnswer={setAnswer} disabled={outcome !== null} />
     <details className="scratchpad"><summary>Open scratchpad</summary><textarea aria-label="Scratchpad" placeholder="Your private notes stay on this question only…" /></details>
-    {outcome === null ? <footer className="submit-row"><label>Confidence<select value={confidence} onChange={(event) => setConfidence(event.target.value as Confidence)}><option value="">Choose before submitting…</option>{confidenceOptions.map((option) => <option key={option}>{option}</option>)}</select></label><button className="primary-button" disabled={!confidence || !answerComplete(question, answer)} onClick={submit}>Submit answer</button></footer> : <>{!delayed && <Explanation question={question} correct={outcome} />}{onFinished && <button className="primary-button next-button" onClick={() => onFinished(outcome)}>Next question →</button>}</>}
+    {outcome === null ? <footer className="submit-row"><label>Confidence<select value={confidence} onChange={(event) => setConfidence(event.target.value as Confidence)}><option value="">Choose before submitting…</option>{confidenceOptions.map((option) => <option key={option}>{option}</option>)}</select></label><button className="primary-button" disabled={!confidence || !answerComplete(question, answer)} onClick={submit}>Submit answer</button></footer> : <>{!delayed && answer && <Explanation question={question} correct={outcome} answer={answer} />}{onFinished && <button className="primary-button next-button" onClick={() => onFinished(outcome)}>Next question →</button>}</>}
   </article>;
 }
 
@@ -235,14 +319,14 @@ function MockRunner({ config, updateState, exit }: { config: MockConfig; updateS
     const all = sectionSets.flatMap((set) => set.questions).filter((item) => responses[item.id]);
     const correctCount = all.filter((item) => isAnswerCorrect(item, responses[item.id].answer)).length;
     const missed = all.filter((item) => !isAnswerCorrect(item, responses[item.id].answer));
-    return <div className="view"><section className="mock-result"><span className="eyebrow">Unofficial practice analysis</span><h1>{correctCount} / {all.length}</h1><p>This is raw accuracy, not an official GMAT score. Review the process patterns before taking another simulation.</p><div className="mock-summary-grid">{order.map((section) => { const set = all.filter((item) => item.section === section); return <article key={section}><SectionPill section={section} /><b>{set.filter((item) => isAnswerCorrect(item, responses[item.id].answer)).length}/{set.length}</b><small>{Math.round(accuracy(set.map((item) => ({ correct: isAnswerCorrect(item, responses[item.id].answer) } as AppState["attempts"][number]))) * 100)}% accuracy</small></article>; })}</div><button className="primary-button" onClick={exit}>Return to mock exams</button></section><section className="post-analysis"><h2>Missed-question analysis</h2>{missed.map((item) => <details key={item.id}><summary><SectionPill section={item.section} /> {item.id} · {item.type}</summary><p>{item.explanation}</p><div className="trap-callout"><b>Process repair</b>{item.approach}</div></details>)}</section></div>;
+    return <div className="view"><section className="mock-result"><span className="eyebrow">Unofficial practice analysis</span><h1>{correctCount} / {all.length}</h1><p>This is raw accuracy, not an official GMAT score. Review the process patterns before taking another simulation.</p><div className="mock-summary-grid">{order.map((section) => { const set = all.filter((item) => item.section === section); return <article key={section}><SectionPill section={section} /><b>{set.filter((item) => isAnswerCorrect(item, responses[item.id].answer)).length}/{set.length}</b><small>{Math.round(accuracy(set.map((item) => ({ correct: isAnswerCorrect(item, responses[item.id].answer) } as AppState["attempts"][number]))) * 100)}% accuracy</small></article>; })}</div><button className="primary-button" onClick={exit}>Return to mock exams</button></section><section className="post-analysis"><h2>Missed-question analysis</h2>{missed.map((item) => <details key={item.id}><summary><SectionPill section={item.section} /> {item.id} · {item.type}</summary><div className="post-analysis-copy"><CopyButton label="Copy question" text={questionCopyText(item)} /><CopyButton label="Copy answer" text={answerCopyText(item, responses[item.id].answer)} /></div><p>{item.explanation}</p><div className="trap-callout"><b>Process repair</b>{item.approach}</div></details>)}</section></div>;
   }
   if (breakActive) return <div className="view"><section className="break-screen"><span className="eyebrow">Optional break</span><h1>{formatTime(breakTime)}</h1><p>On test day, follow the proctor and on-screen rules. Return on time; an overrun may reduce the next section’s time.</p><button className="primary-button" onClick={continueAfterBreak}>End break and continue</button></section></div>;
   if (reviewing && reviewTarget === null) return <div className="view"><section className="review-screen"><span className="eyebrow">{currentSet.section} · Question Review & Edit</span><h1>{formatTime(timeLeft)} remaining</h1><p>You may revisit any question and edit at most three answers. Edits used: <b>{edits[currentSet.section] || 0} / 3</b>.</p><div className="review-grid">{currentSet.questions.map((item, index) => <button key={item.id} className={`${bookmarks.includes(item.id) ? "bookmarked" : ""} ${responses[item.id] ? "answered" : ""}`} onClick={() => setReviewTarget(index)}><span>{index + 1}</span>{bookmarks.includes(item.id) && <i>◇</i>}</button>)}</div><button className="primary-button" onClick={finishSection}>{sectionIndex === sectionSets.length - 1 ? "Finish exam" : "Finish section"} →</button></section></div>;
   if (!question) return null;
   const saved = responses[question.id];
   const editLimitReached = reviewTarget !== null && Boolean(saved) && JSON.stringify(saved.answer) !== JSON.stringify(answer) && (edits[currentSet.section] || 0) >= 3;
-  return <div className="view mock-active"><header className="mock-bar"><button className="text-button" onClick={exit}>Exit</button><div><b>{currentSet.section}</b><span>{reviewTarget !== null ? `Review question ${reviewTarget + 1}` : `${questionIndex + 1} of ${currentSet.questions.length}`}</span></div><span className={timeLeft < 300 ? "danger" : ""}>{formatTime(timeLeft)}</span></header><article className="question-card"><header className="question-meta"><div><SectionPill section={question.section} /><span>{question.type}</span><span>•</span><span>{question.difficulty}</span></div><button className={`icon-button ${bookmarks.includes(question.id) ? "active" : ""}`} onClick={() => setBookmarks((previous) => previous.includes(question.id) ? previous.filter((id) => id !== question.id) : [...previous, question.id])}>◇ Bookmark</button></header><SupportView support={question.support} /><h2 className="question-prompt">{question.prompt}</h2><QuestionInput question={question} answer={answer} setAnswer={setAnswer} /><details className="scratchpad"><summary>Open scratchpad</summary><textarea aria-label="Scratchpad" /></details><footer className="submit-row"><label>Confidence<select value={confidence} onChange={(event) => setConfidence(event.target.value as Confidence)}><option value="">Choose…</option>{confidenceOptions.map((option) => <option key={option}>{option}</option>)}</select></label><button className="primary-button" disabled={!confidence || !answerComplete(question, answer) || editLimitReached} onClick={saveAndAdvance}>{reviewTarget !== null ? "Save review" : questionIndex === currentSet.questions.length - 1 ? "Open review screen" : "Save & next"}</button></footer>{editLimitReached && <p className="form-error">Three-answer edit limit reached for this section.</p>}</article></div>;
+  return <div className="view mock-active"><header className="mock-bar"><button className="text-button" onClick={exit}>Exit</button><div><b>{currentSet.section}</b><span>{reviewTarget !== null ? `Review question ${reviewTarget + 1}` : `${questionIndex + 1} of ${currentSet.questions.length}`}</span></div><span className={timeLeft < 300 ? "danger" : ""}>{formatTime(timeLeft)}</span></header><article className="question-card"><header className="question-meta"><div><SectionPill section={question.section} /><span>{question.type}</span><span>•</span><span>{question.difficulty}</span></div><button className={`icon-button ${bookmarks.includes(question.id) ? "active" : ""}`} onClick={() => setBookmarks((previous) => previous.includes(question.id) ? previous.filter((id) => id !== question.id) : [...previous, question.id])}>◇ Bookmark</button></header><SupportView support={question.support} /><div className="question-prompt-heading"><h2 className="question-prompt">{question.prompt}</h2><CopyButton label="Copy question" text={questionCopyText(question)} /></div><QuestionInput question={question} answer={answer} setAnswer={setAnswer} /><details className="scratchpad"><summary>Open scratchpad</summary><textarea aria-label="Scratchpad" /></details><footer className="submit-row"><label>Confidence<select value={confidence} onChange={(event) => setConfidence(event.target.value as Confidence)}><option value="">Choose…</option>{confidenceOptions.map((option) => <option key={option}>{option}</option>)}</select></label><button className="primary-button" disabled={!confidence || !answerComplete(question, answer) || editLimitReached} onClick={saveAndAdvance}>{reviewTarget !== null ? "Save review" : questionIndex === currentSet.questions.length - 1 ? "Open review screen" : "Save & next"}</button></footer>{editLimitReached && <p className="form-error">Three-answer edit limit reached for this section.</p>}</article></div>;
 }
 
 function MockExams({ state, updateState }: { state: AppState; updateState: (fn: (state: AppState) => AppState) => void }) {
