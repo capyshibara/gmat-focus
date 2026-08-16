@@ -27,3 +27,11 @@ test("the bank can construct a non-repeating current-format mock", () => {
   assert.ok(di.length >= 20);
   assert.equal(new Set(questions.map((question) => question.id)).size, questions.length);
 });
+
+test("data sufficiency statements are evaluated independently", () => {
+  const percentBase = questions.find((question) => question.id === "D-DS-005");
+  assert.ok(percentBase);
+  assert.equal(percentBase.correct, "A");
+  assert.match(percentBase.explanation, /statement \(2\) is insufficient/i);
+  assert.match(percentBase.trap, /cannot be imported|testing the statements independently/i);
+});

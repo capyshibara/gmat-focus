@@ -10,6 +10,7 @@ import { accuracy, isAnswerCorrect, median, pickQuestions, recommendation, recur
 import { addDays, createDefaultState, downloadBackup, loadState, parseImportedState, saveState, type AppState, type Confidence, type ErrorCategory } from "../lib/storage";
 
 const questions = rawQuestions as Question[];
+const questionById = new Map(questions.map((question) => [question.id, question]));
 const skills = rawSkills as Skill[];
 const skillMap = rawSkillMap as Record<string, Skill>;
 const navItems = ["Dashboard", "Learn", "Practice", "Review", "Error Log", "Mock Exams", "Analytics"] as const;
@@ -20,6 +21,30 @@ const navGlyphs: Record<View, string> = { Dashboard: "⌂", Learn: "◫", Practi
 type Answer = string | Record<string, string>;
 const confidenceOptions: Confidence[] = ["Guessing", "Unsure", "Fairly sure", "Certain"];
 const errorCategories: ErrorCategory[] = ["Concept gap", "Misread question", "Calculation error", "Logic error", "Fell for a trap", "Poor time management", "Careless mistake", "Guessed"];
+
+const regradeState = (state: AppState) => {
+  const correctedErrorKeys = new Set<string>();
+  const sessionDeltas = new Map<string, number>();
+  const attempts = state.attempts.map((attempt) => {
+    const question = questionById.get(attempt.questionId);
+    if (!question) return attempt;
+    const correct = isAnswerCorrect(question, attempt.answer);
+    if (correct === attempt.correct) return attempt;
+    sessionDeltas.set(attempt.createdAt, (sessionDeltas.get(attempt.createdAt) || 0) + (correct ? 1 : -1));
+    if (correct) correctedErrorKeys.add(`${attempt.questionId}|${attempt.createdAt}`);
+    return { ...attempt, correct };
+  });
+  if (!sessionDeltas.size) return state;
+  return {
+    ...state,
+    attempts,
+    errors: state.errors.filter((error) => !correctedErrorKeys.has(`${error.questionId}|${error.createdAt}`)),
+    sessions: state.sessions.map((session) => {
+      const delta = sessionDeltas.get(session.completedAt) || 0;
+      return delta ? { ...session, correct: Math.max(0, Math.min(session.total, session.correct + delta)) } : session;
+    }),
+  };
+};
 
 const formatTime = (seconds: number) => `${Math.floor(Math.max(0, seconds) / 60)}:${String(Math.max(0, seconds) % 60).padStart(2, "0")}`;
 const sameDay = (a: string, b: string) => a.slice(0, 10) === b.slice(0, 10);
@@ -356,7 +381,7 @@ function Analytics({ state }: { state: AppState }) {
 function DataTools({ state, updateState }: { state: AppState; updateState: (fn: (state: AppState) => AppState) => void }) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [message, setMessage] = useState("");
-  return <div className="data-tools"><button onClick={() => { downloadBackup(state); setMessage("Backup downloaded."); }}>Export backup</button><button onClick={() => inputRef.current?.click()}>Import backup</button><input ref={inputRef} type="file" accept="application/json" hidden onChange={async (event) => { const file = event.target.files?.[0]; if (!file) return; try { const imported = parseImportedState(await file.text()); updateState(() => imported); setMessage("Backup restored."); } catch (error) { setMessage(error instanceof Error ? error.message : "Could not import backup."); } event.target.value = ""; }} />{message && <span role="status">{message}</span>}</div>;
+  return <div className="data-tools"><button onClick={() => { downloadBackup(state); setMessage("Backup downloaded."); }}>Export backup</button><button onClick={() => inputRef.current?.click()}>Import backup</button><input ref={inputRef} type="file" accept="application/json" hidden onChange={async (event) => { const file = event.target.files?.[0]; if (!file) return; try { const imported = parseImportedState(await file.text()); updateState(() => regradeState(imported)); setMessage("Backup restored."); } catch (error) { setMessage(error instanceof Error ? error.message : "Could not import backup."); } event.target.value = ""; }} />{message && <span role="status">{message}</span>}</div>;
 }
 
 export default function Home() {
@@ -364,7 +389,7 @@ export default function Home() {
   const [hydrated, setHydrated] = useState(false);
   const [view, setView] = useState<View>("Dashboard");
   const [initialSkill, setInitialSkill] = useState<string | null>(null);
-  useEffect(() => { setState(loadState()); setHydrated(true); if ("serviceWorker" in navigator) navigator.serviceWorker.register(new URL("./sw.js", window.location.href).pathname).catch(() => undefined); }, []);
+  useEffect(() => { setState(regradeState(loadState())); setHydrated(true); if ("serviceWorker" in navigator) navigator.serviceWorker.register(new URL("./sw.js", window.location.href).pathname).catch(() => undefined); }, []);
   useEffect(() => { if (hydrated) saveState(state); }, [state, hydrated]);
   useEffect(() => { if (hydrated) window.scrollTo({ top: 0, behavior: "auto" }); }, [view]);
   const updateState = (fn: (state: AppState) => AppState) => setState((previous) => fn(previous));
