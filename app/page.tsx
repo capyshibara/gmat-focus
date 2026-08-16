@@ -4,6 +4,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { questions as rawQuestions, questionTypes } from "../content/questions.mjs";
+import { sprintDays as rawSprintDays, sprintPhases as rawSprintPhases, sprintScoreGates as rawSprintScoreGates } from "../content/sprint.mjs";
 import { sections, skills as rawSkills, skillMap as rawSkillMap } from "../content/skills.mjs";
 import type { Question, Skill, Support } from "../content/types";
 import { accuracy, isAnswerCorrect, median, pickQuestions, recommendation, recurringErrors, sectionReadiness, skillMetrics } from "../lib/adaptive";
@@ -13,6 +14,13 @@ const questions = rawQuestions as Question[];
 const questionById = new Map(questions.map((question) => [question.id, question]));
 const skills = rawSkills as Skill[];
 const skillMap = rawSkillMap as Record<string, Skill>;
+type SprintDay = { day: number; phase: string; title: string; hours: number; skillIds: string[]; tasks: string[]; gate?: string };
+type SprintPhase = { id: string; days: string; title: string; description: string };
+type SprintScoreGate = { id: string; day: number; title: string; target: string; guidance: string };
+type SprintMockScores = Record<string, { total?: string; quant?: string; verbal?: string; di?: string }>;
+const sprintDays = rawSprintDays as SprintDay[];
+const sprintPhases = rawSprintPhases as SprintPhase[];
+const sprintScoreGates = rawSprintScoreGates as SprintScoreGate[];
 const navItems = ["Dashboard", "Learn", "Practice", "Review", "Error Log", "Mock Exams", "Analytics"] as const;
 type View = (typeof navItems)[number];
 const mobilePrimary: View[] = ["Dashboard", "Learn", "Practice", "Review"];
@@ -45,6 +53,27 @@ const regradeState = (state: AppState) => {
     }),
   };
 };
+
+const configureSprintState = (state: AppState): AppState => {
+  if (state.extensions.sprint675Configured === true) return state;
+  const now = new Date();
+  const target = new Date(now);
+  target.setDate(target.getDate() + 30);
+  return {
+    ...state,
+    profile: { ...state.profile, targetDate: target.toISOString().slice(0, 10), targetScore: "675", weeklyHours: 27, baseline: "Theory-first 30-day sprint" },
+    extensions: {
+      ...state.extensions,
+      sprint675Configured: true,
+      sprintStartDate: now.toISOString().slice(0, 10),
+      sprintPlanCompleted: Array.isArray(state.extensions.sprintPlanCompleted) ? state.extensions.sprintPlanCompleted : [],
+      theoryCompleted: Array.isArray(state.extensions.theoryCompleted) ? state.extensions.theoryCompleted : [],
+      sprintMockScores: state.extensions.sprintMockScores && typeof state.extensions.sprintMockScores === "object" ? state.extensions.sprintMockScores : {},
+    },
+  };
+};
+
+const prepareState = (state: AppState) => regradeState(configureSprintState(state));
 
 const formatTime = (seconds: number) => `${Math.floor(Math.max(0, seconds) / 60)}:${String(Math.max(0, seconds) % 60).padStart(2, "0")}`;
 const sameDay = (a: string, b: string) => a.slice(0, 10) === b.slice(0, 10);
@@ -230,10 +259,11 @@ function Dashboard({ state, setView, updateState, startRecommended }: { state: A
 function ProfileCard({ state, updateState }: { state: AppState; updateState: (fn: (state: AppState) => AppState) => void }) {
   const profile = state.profile;
   const patchProfile = (patch: Partial<AppState["profile"]>) => updateState((previous) => ({ ...previous, profile: { ...previous.profile, ...patch } }));
-  return <article className="profile-card"><span className="micro-label">Study profile</span><div className="form-grid"><label>Test date<input type="date" value={profile.targetDate} onChange={(event) => patchProfile({ targetDate: event.target.value })} /></label><label>Target score<input inputMode="numeric" value={profile.targetScore} onChange={(event) => patchProfile({ targetScore: event.target.value })} /></label><label>Hours / week<input type="number" min="1" max="40" value={profile.weeklyHours} onChange={(event) => patchProfile({ weeklyHours: Number(event.target.value) })} /></label><label>Weakest area<select value={profile.weakest} onChange={(event) => patchProfile({ weakest: event.target.value })}><option>Balanced / unknown</option><option>Quant</option><option>Verbal</option><option>Data Insights</option></select></label></div><small>Defaults: beginner baseline, 12 weeks, 8 hours/week. Saved only on this device.</small></article>;
+  return <article className="profile-card"><span className="micro-label">Study profile</span><div className="form-grid"><label>Test date<input type="date" value={profile.targetDate} onChange={(event) => patchProfile({ targetDate: event.target.value })} /></label><label>Target score<input inputMode="numeric" value={profile.targetScore} onChange={(event) => patchProfile({ targetScore: event.target.value })} /></label><label>Hours / week<input type="number" min="1" max="40" value={profile.weeklyHours} onChange={(event) => patchProfile({ weeklyHours: Number(event.target.value) })} /></label><label>Weakest area<select value={profile.weakest} onChange={(event) => patchProfile({ weakest: event.target.value })}><option>Balanced / unknown</option><option>Quant</option><option>Verbal</option><option>Data Insights</option></select></label></div><small>Sprint default: 30 days, 675 target, 27 hours/week. Progress is saved only on this device.</small></article>;
 }
 
 function Learn({ state, updateState, startSkill }: { state: AppState; updateState: (fn: (state: AppState) => AppState) => void; startSkill: (skillId: string) => void }) {
+  const [mode, setMode] = useState<"plan" | "theory">("plan");
   const [section, setSection] = useState("All");
   const [selected, setSelected] = useState(skills[0].id);
   const visible = skills.filter((skill) => section === "All" || skill.section === section);
@@ -242,7 +272,34 @@ function Learn({ state, updateState, startSkill }: { state: AppState; updateStat
   if (!skill) return null;
   const metrics = skillMetrics(state, skill.id);
   const prereqs = skill.prerequisites.map((id) => skillMap[id]);
-  return <div className="view"><header className="view-header"><div><span className="eyebrow">Prerequisite path</span><h1>Learn the process,<br />then earn the speed.</h1></div><div className="segmented">{["All", "Quant", "Verbal", "DI"].map((item) => <button key={item} className={section === item ? "active" : ""} onClick={() => setSection(item)}>{item === "DI" ? "Data" : item}</button>)}</div></header><div className="learn-layout"><aside className="skill-list">{visible.map((item, index) => { const mastery = skillMetrics(state, item.id).mastery; return <button key={item.id} className={selected === item.id ? "active" : ""} onClick={() => setSelected(item.id)}><span>{String(index + 1).padStart(2, "0")}</span><div><b>{item.title}</b><small>{item.eyebrow}</small></div><em>{mastery}%</em></button>; })}</aside><article className="lesson-card"><div className="lesson-top"><div><SectionPill section={skill.section} /><span>{skill.eyebrow} · {Math.round(skill.minutes / 60)}h first pass</span></div><span className="mastery-badge">{metrics.mastery}% signal</span></div><h2>{skill.title}</h2><p className="lesson-deck">{skill.summary}</p>{prereqs.length > 0 && <div className="prereqs"><span className="micro-label">Builds on</span>{prereqs.map((item) => <button key={item.id} onClick={() => setSelected(item.id)}>{item.title}</button>)}</div>}<section><span className="micro-label">The idea</span><ol className="lesson-steps">{skill.lesson.map((item, index) => <li key={item}><span>{index + 1}</span>{item}</li>)}</ol></section><section className="worked-example"><span className="micro-label">Worked example</span><h3>{skill.example.prompt}</h3>{skill.example.steps.map((step, index) => <p key={step}><b>{index + 1}.</b> {step}</p>)}</section><div className="lesson-columns"><section><span className="micro-label">Common traps</span><ul>{skill.traps.map((trap) => <li key={trap}>{trap}</li>)}</ul></section><section><span className="micro-label">Solving process</span><p>{skill.process}</p><small>Mastery: {skill.mastery}</small></section></div><div className="lesson-actions"><button className="primary-button" onClick={() => startSkill(skill.id)}>Practice this skill →</button><button className="secondary-button" onClick={() => { const now = new Date().toISOString(); updateState((previous) => ({ ...previous, reviews: { ...previous.reviews, [skill.id]: { skillId: skill.id, level: 0, interval: 1, lastAt: now, dueAt: addDays(now, 1) } } })); }}>Add to review</button></div></article></div></div>;
+  const planCompleted = Array.isArray(state.extensions.sprintPlanCompleted) ? state.extensions.sprintPlanCompleted.filter((item): item is string => typeof item === "string") : [];
+  const theoryCompleted = Array.isArray(state.extensions.theoryCompleted) ? state.extensions.theoryCompleted.filter((item): item is string => typeof item === "string") : [];
+  const mockScores = state.extensions.sprintMockScores && typeof state.extensions.sprintMockScores === "object" ? state.extensions.sprintMockScores as SprintMockScores : {};
+  const sprintStart = typeof state.extensions.sprintStartDate === "string" ? state.extensions.sprintStartDate : new Date().toISOString().slice(0, 10);
+  const elapsedDays = Math.floor((new Date(`${new Date().toISOString().slice(0, 10)}T00:00:00`).getTime() - new Date(`${sprintStart}T00:00:00`).getTime()) / 86400000);
+  const currentDay = Math.max(1, Math.min(30, elapsedDays + 1));
+  const totalTasks = sprintDays.reduce((sum, day) => sum + day.tasks.length, 0);
+  const completedTasks = planCompleted.filter((id) => id.startsWith("day-")).length;
+  const totalHours = sprintDays.reduce((sum, day) => sum + day.hours, 0);
+  const toggleExtensionItem = (key: "sprintPlanCompleted" | "theoryCompleted", id: string) => updateState((previous) => {
+    const existing = Array.isArray(previous.extensions[key]) ? previous.extensions[key].filter((item): item is string => typeof item === "string") : [];
+    return { ...previous, extensions: { ...previous.extensions, [key]: existing.includes(id) ? existing.filter((item) => item !== id) : [...existing, id] } };
+  });
+  const updateMockScore = (gateId: string, field: "total" | "quant" | "verbal" | "di", value: string) => updateState((previous) => {
+    const existing = previous.extensions.sprintMockScores && typeof previous.extensions.sprintMockScores === "object" ? previous.extensions.sprintMockScores as SprintMockScores : {};
+    return { ...previous, extensions: { ...previous.extensions, sprintMockScores: { ...existing, [gateId]: { ...(existing[gateId] || {}), [field]: value.replace(/[^0-9]/g, "").slice(0, 3) } } } };
+  });
+  const openTheory = (skillId: string) => { setSelected(skillId); setSection("All"); setMode("theory"); window.scrollTo({ top: 0, behavior: "smooth" }); };
+
+  if (mode === "plan") return <div className="view learn-sprint"><header className="sprint-hero"><div><span className="eyebrow">675 sprint · 30 days</span><h1>Theory first.<br /><em>Then prove it.</em></h1><p>Fourteen days complete the 18-mechanism theory map before three official score gates. The plan requires about 27 hours each week—8 hours is not enough for this scope unless your baseline is already close.</p></div><div className="sprint-hero-actions"><button className="secondary-button" onClick={() => setMode("theory")}>Open theory library</button><span>Day {currentDay} of 30</span></div></header>
+    <section className="sprint-metrics" aria-label="Sprint commitments"><article><b>30</b><span>days</span></article><article><b>27h</b><span>per week</span></article><article><b>≈{Math.round(totalHours)}h</b><span>total work</span></article><article><b>3</b><span>official mocks</span></article></section>
+    <section className="sprint-reality"><div><span className="micro-label">Reality check</span><h2>675 is an ambitious outcome, not a guaranteed one.</h2><p>The 30-day schedule is defensible only if you can protect roughly four focused hours a day and respond honestly to the official-mock gates. If Mock 1 is below 615 or Mock 3 is materially below 665, more calendar time is the rigorous answer.</p></div><div className="sprint-progress"><span><b>{completedTasks}</b> / {totalTasks} tasks</span><div><i style={{ width: `${Math.round((completedTasks / totalTasks) * 100)}%` }} /></div><small>{Math.round((completedTasks / totalTasks) * 100)}% complete</small></div></section>
+    <section className="theory-gate"><div><span className="micro-label">Theory gate · before Official Mock 1</span><h2>{theoryCompleted.length} of {skills.length} mechanisms reviewed</h2><p>Mark a theory lesson complete only when you can state its trigger, decision sequence, and verification step without looking.</p></div><button className="secondary-button" onClick={() => setMode("theory")}>{theoryCompleted.length === skills.length ? "Theory gate complete ✓" : "Continue theory →"}</button></section>
+    <section className="score-gate-section"><div className="section-heading"><div><span className="eyebrow">Official evidence</span><h2>Score gates that can change the plan</h2></div><p>Enter official practice-exam scores. Clarity does not convert its own accuracy into a GMAT score.</p></div><div className="score-gates">{sprintScoreGates.map((gate) => <article className="score-gate" key={gate.id}><header><span>Day {gate.day}</span><b>Target {gate.target}</b></header><h3>{gate.title}</h3><p>{gate.guidance}</p><div className="score-fields">{([['total', 'Total'], ['quant', 'Q'], ['verbal', 'V'], ['di', 'DI']] as const).map(([field, label]) => <label key={field}>{label}<input inputMode="numeric" aria-label={`${gate.title} ${label} score`} placeholder="—" value={mockScores[gate.id]?.[field] || ""} onChange={(event) => updateMockScore(gate.id, field, event.target.value)} /></label>)}</div></article>)}</div></section>
+    <section className="sprint-plan"><div className="section-heading"><div><span className="eyebrow">Daily execution</span><h2>Your 30-day checklist</h2></div><p>Each checked task is saved on this device and included in exported backups.</p></div>{sprintPhases.map((phase) => { const phaseDays = sprintDays.filter((day) => day.phase === phase.id); const phaseTaskIds = phaseDays.flatMap((day) => day.tasks.map((_, index) => `day-${day.day}-task-${index}`)); const phaseDone = phaseTaskIds.filter((id) => planCompleted.includes(id)).length; return <details className="sprint-phase" key={phase.id} open={phase.id === "foundation" ? true : undefined}><summary><div><span>{phase.days}</span><h3>{phase.title}</h3><p>{phase.description}</p></div><b>{phaseDone}/{phaseTaskIds.length}</b></summary><div className="sprint-days">{phaseDays.map((day) => { const dayIds = day.tasks.map((_, index) => `day-${day.day}-task-${index}`); const dayDone = dayIds.filter((id) => planCompleted.includes(id)).length; return <article className={`sprint-day ${day.day === currentDay ? "current" : ""} ${dayDone === day.tasks.length ? "complete" : ""}`} key={day.day}><header><span>Day {day.day}{day.day === currentDay ? " · Today" : ""}</span><b>{day.hours}h</b></header><h4>{day.title}</h4>{day.gate && <div className="official-gate-label">Official score gate</div>}<div className="sprint-task-list">{day.tasks.map((task, index) => { const id = `day-${day.day}-task-${index}`; return <label className={planCompleted.includes(id) ? "checked" : ""} key={id}><input type="checkbox" checked={planCompleted.includes(id)} onChange={() => toggleExtensionItem("sprintPlanCompleted", id)} /><span>{task}</span></label>; })}</div>{day.skillIds.length > 0 && <div className="day-theory-links">{day.skillIds.filter((id) => skillMap[id]).map((id) => <button key={id} onClick={() => openTheory(id)}>Open {skillMap[id].title}</button>)}</div>}<footer><span>{dayDone}/{day.tasks.length} complete</span><i><b style={{ width: `${(dayDone / day.tasks.length) * 100}%` }} /></i></footer></article>; })}</div></details>; })}</section>
+  </div>;
+
+  return <div className="view"><header className="view-header theory-header"><div><span className="eyebrow">Theory library · {theoryCompleted.length}/{skills.length} reviewed</span><h1>Learn the process,<br />then earn the speed.</h1></div><div className="learn-header-controls"><button className="secondary-button" onClick={() => setMode("plan")}>← 30-day plan</button><div className="segmented">{["All", "Quant", "Verbal", "DI"].map((item) => <button key={item} className={section === item ? "active" : ""} onClick={() => setSection(item)}>{item === "DI" ? "Data" : item}</button>)}</div></div></header><section className="theory-map-progress"><div><b>{Math.round((theoryCompleted.length / skills.length) * 100)}%</b><span>Theory map reviewed</span></div><i><b style={{ width: `${(theoryCompleted.length / skills.length) * 100}%` }} /></i><p>Completion means you can recall the trigger, method, and check—not merely that you opened the page.</p></section><div className="learn-layout"><aside className="skill-list">{visible.map((item, index) => { const mastery = skillMetrics(state, item.id).mastery; const done = theoryCompleted.includes(item.id); return <button key={item.id} className={`${selected === item.id ? "active" : ""} ${done ? "theory-done" : ""}`} onClick={() => setSelected(item.id)}><span>{done ? "✓" : String(index + 1).padStart(2, "0")}</span><div><b>{item.title}</b><small>{item.eyebrow}</small></div><em>{mastery}%</em></button>; })}</aside><article className="lesson-card"><div className="lesson-top"><div><SectionPill section={skill.section} /><span>{skill.eyebrow} · {Math.round(skill.minutes / 60)}h first pass</span></div><span className="mastery-badge">{metrics.mastery}% signal</span></div><h2>{skill.title}</h2><p className="lesson-deck">{skill.summary}</p>{prereqs.length > 0 && <div className="prereqs"><span className="micro-label">Builds on</span>{prereqs.map((item) => <button key={item.id} onClick={() => setSelected(item.id)}>{item.title}</button>)}</div>}<section><span className="micro-label">Decision sequence</span><ol className="lesson-steps">{skill.lesson.map((item, index) => <li key={item}><span>{index + 1}</span>{item}</li>)}</ol></section><section className="worked-example"><span className="micro-label">Worked example</span><h3>{skill.example.prompt}</h3>{skill.example.steps.map((step, index) => <p key={step}><b>{index + 1}.</b> {step}</p>)}</section><div className="lesson-columns"><section><span className="micro-label">Common traps</span><ul>{skill.traps.map((trap) => <li key={trap}>{trap}</li>)}</ul></section><section><span className="micro-label">Solving process</span><p>{skill.process}</p><small>Mastery: {skill.mastery}</small></section></div><div className="lesson-actions"><button className={theoryCompleted.includes(skill.id) ? "secondary-button theory-complete" : "primary-button"} onClick={() => toggleExtensionItem("theoryCompleted", skill.id)}>{theoryCompleted.includes(skill.id) ? "Theory reviewed ✓" : "Mark theory reviewed"}</button><button className="secondary-button" onClick={() => startSkill(skill.id)}>Practice this skill →</button><button className="secondary-button" onClick={() => { const now = new Date().toISOString(); updateState((previous) => ({ ...previous, reviews: { ...previous.reviews, [skill.id]: { skillId: skill.id, level: 0, interval: 1, lastAt: now, dueAt: addDays(now, 1) } } })); }}>Add to review</button></div></article></div></div>;
 }
 
 function Practice({ state, updateState, initialSkill, clearInitialSkill }: { state: AppState; updateState: (fn: (state: AppState) => AppState) => void; initialSkill: string | null; clearInitialSkill: () => void }) {
@@ -381,7 +438,7 @@ function Analytics({ state }: { state: AppState }) {
 function DataTools({ state, updateState }: { state: AppState; updateState: (fn: (state: AppState) => AppState) => void }) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [message, setMessage] = useState("");
-  return <div className="data-tools"><button onClick={() => { downloadBackup(state); setMessage("Backup downloaded."); }}>Export backup</button><button onClick={() => inputRef.current?.click()}>Import backup</button><input ref={inputRef} type="file" accept="application/json" hidden onChange={async (event) => { const file = event.target.files?.[0]; if (!file) return; try { const imported = parseImportedState(await file.text()); updateState(() => regradeState(imported)); setMessage("Backup restored."); } catch (error) { setMessage(error instanceof Error ? error.message : "Could not import backup."); } event.target.value = ""; }} />{message && <span role="status">{message}</span>}</div>;
+  return <div className="data-tools"><button onClick={() => { downloadBackup(state); setMessage("Backup downloaded."); }}>Export backup</button><button onClick={() => inputRef.current?.click()}>Import backup</button><input ref={inputRef} type="file" accept="application/json" hidden onChange={async (event) => { const file = event.target.files?.[0]; if (!file) return; try { const imported = parseImportedState(await file.text()); updateState(() => prepareState(imported)); setMessage("Backup restored."); } catch (error) { setMessage(error instanceof Error ? error.message : "Could not import backup."); } event.target.value = ""; }} />{message && <span role="status">{message}</span>}</div>;
 }
 
 export default function Home() {
@@ -389,7 +446,7 @@ export default function Home() {
   const [hydrated, setHydrated] = useState(false);
   const [view, setView] = useState<View>("Dashboard");
   const [initialSkill, setInitialSkill] = useState<string | null>(null);
-  useEffect(() => { setState(regradeState(loadState())); setHydrated(true); if ("serviceWorker" in navigator) navigator.serviceWorker.register(new URL("./sw.js", window.location.href).pathname).catch(() => undefined); }, []);
+  useEffect(() => { setState(prepareState(loadState())); setHydrated(true); if ("serviceWorker" in navigator) navigator.serviceWorker.register(new URL("./sw.js", window.location.href).pathname).catch(() => undefined); }, []);
   useEffect(() => { if (hydrated) saveState(state); }, [state, hydrated]);
   useEffect(() => { if (hydrated) window.scrollTo({ top: 0, behavior: "auto" }); }, [view]);
   const updateState = (fn: (state: AppState) => AppState) => setState((previous) => fn(previous));

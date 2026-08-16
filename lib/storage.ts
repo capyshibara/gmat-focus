@@ -50,15 +50,15 @@ const isoDate = (date: Date) => date.toISOString().slice(0, 10);
 export function createDefaultState(): AppState {
   const now = new Date();
   const target = new Date(now);
-  target.setDate(target.getDate() + 84);
+  target.setDate(target.getDate() + 30);
   return {
     version: SCHEMA_VERSION,
     createdAt: now.toISOString(),
     updatedAt: now.toISOString(),
-    profile: { targetDate: isoDate(target), targetScore: "655", weeklyHours: 8, baseline: "New to the current GMAT", weakest: "Balanced / unknown", sectionOrder: ["Quant", "Verbal", "DI"] },
+    profile: { targetDate: isoDate(target), targetScore: "675", weeklyHours: 27, baseline: "Theory-first 30-day sprint", weakest: "Balanced / unknown", sectionOrder: ["Quant", "Verbal", "DI"] },
     attempts: [], errors: [], reviews: {}, bookmarks: [], sessions: [],
     settings: { explanationTiming: "immediate", reducedMotion: false },
-    extensions: {},
+    extensions: { sprint675Configured: true, sprintStartDate: isoDate(now), sprintPlanCompleted: [], theoryCompleted: [], sprintMockScores: {} },
   };
 }
 
