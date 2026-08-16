@@ -39,9 +39,11 @@ npm run build:pages
 
 ## GitHub Pages
 
-The Pages build is emitted to `gh-pages/`. The included GitHub Actions workflow validates and deploys that artifact whenever `main` is pushed. In GitHub repository settings, select **GitHub Actions** as the Pages source.
+The public app is available at [capyshibara.github.io/gmat-focus](https://capyshibara.github.io/gmat-focus/).
 
-No remote was configured when this project was created, so the workflow becomes active only after the repository is connected to GitHub and pushed.
+The Pages build is emitted to `gh-pages/`. The included GitHub Actions workflow validates and deploys that artifact whenever `main` is pushed, with **GitHub Actions** configured as the Pages source.
+
+On iPhone, open the page in Safari and choose **Share → Add to Home Screen**. On Android, open it in Chrome and choose **Install app** or **Add to Home screen**. Progress belongs to that browser installation, so export a backup before switching browsers or phones.
 
 ## Data and privacy
 

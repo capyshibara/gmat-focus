@@ -48,4 +48,4 @@ For each skill, the app calculates a visible priority score from review overdue 
 
 ## Deployment note
 
-GitHub Pages is the preferred long-term target. At task start the repository had no Git remote, so no GitHub Pages destination could be inferred safely. The same static client content is kept dependency-light and portable; the live preview/deployment used for verification may therefore differ until a GitHub remote is attached.
+GitHub Pages is the long-term static target at `https://capyshibara.github.io/gmat-focus/`. The Vite Pages build uses relative asset paths so the app, manifest, social image, and service worker resolve beneath the repository subpath. Every push to `main` runs tests, validates content, builds the static artifact, and deploys through GitHub Actions.
